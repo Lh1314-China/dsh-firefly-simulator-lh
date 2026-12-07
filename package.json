@@ -72,10 +72,10 @@
   "author": "Lh1314-China",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Lh1314-China/dsh-firefly-simulator.git"
+    "url": "git+https://github.com/Lh1314-China/dsh-firefly-simulator-lh.git"
   },
-  "homepage": "https://github.com/Lh1314-China/dsh-firefly-simulator#readme",
+  "homepage": "https://github.com/Lh1314-China/dsh-firefly-simulator-lh#readme",
   "bugs": {
-    "url": "https://github.com/Lh1314-China/dsh-firefly-simulator/issues"
+    "url": "https://github.com/Lh1314-China/dsh-firefly-simulator-lh/issues"
   }
 }
