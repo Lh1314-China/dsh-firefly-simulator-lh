@@ -1,83 +1,93 @@
 {
-    "name":  "dsh-firefly-simulator",
-    "version":  "0.10.2",
-    "type":  "module",
-    "description":  "崩铁流萤模拟器（Firefly Simulator）— an isolated world-simulation studio for DSH: worlds, sub-worlds, paced narration, auto-play, worldline drift, and a layered memory for Firefly. Data lives in its own plugin directory, never mixed with dsh-yebian.",
-    "dependencies":  {
-                         "@deepseek-ai/schemastery":  "^3.19.0"
-                     },
-    "main":  "index.js",
-    "exports":  {
-                    ".":  "./index.js",
-                    "./client":  "./client.js",
-                    "./package.json":  "./package.json",
-                    "./locale/*.json":  "./locale/*.json",
-                    "./icon":  "./icon.svg"
-                },
-    "files":  [
-                  "index.js",
-                  "client.js",
-                  "lib",
-                  "cordis.patch.yml",
-                  "locale",
-                  "docs",
-                  "icon.svg",
-                  "icon.png",
-                  "assets",
-                  "defaults",
-                  "README.md",
-                  "LICENSE"
-              ],
-    "dsh":  {
-                "manifestVersion":  1,
-                "bundle":  {
-                               "patch":  "./cordis.patch.yml"
-                           },
-                "client":  {
-                               "platform":  "web",
-                               "immediately":  true,
-                               "inject":  [
-
-                                          ]
-                           },
-                "compatibility":  {
-                                      "dsh":  "\u003e=0.2.1-rc.2 \u003c0.5.0",
-                                      "node":  "\u003e=22.13",
-                                      "profiles":  [
-                                                       "desktop",
-                                                       "web"
-                                                   ]
-                                  }
-            },
-    "engines":  {
-                    "node":  "\u003e=22.13",
-                    "dsh":  "\u003e=0.2.1-rc.2 \u003c0.5.0"
-                },
-    "license":  "MIT",
-    "keywords":  [
-                     "dsh",
-                     "dsh-plugin",
-                     "deepseek-harness",
-                     "cordis-plugin",
-                     "simulation",
-                     "world-simulation",
-                     "interactive-fiction",
-                     "roleplay",
-                     "visual-novel",
-                     "auto-play",
-                     "worldline",
-                     "firefly",
-                     "崩铁",
-                     "流萤",
-                     "模拟器"
-                 ],
-    "author":  "Lh1314-China",
-    "repository":  {
-                       "type":  "git",
-                       "url":  "git+https://github.com/Lh1314-China/dsh-firefly-simulator-lh.git"
-                   },
-    "homepage":  "https://github.com/Lh1314-China/dsh-firefly-simulator-lh#readme",
-    "bugs":  {
-                 "url":  "https://github.com/Lh1314-China/dsh-firefly-simulator-lh/issues"
-             }
+  "name": "dsh-firefly-simulator",
+  "version": "0.10.3",
+  "type": "module",
+  "description": "崩铁流萤模拟器（Firefly Simulator）— an isolated world-simulation studio for DSH: worlds, sub-worlds, paced narration, auto-play, worldline drift, and a layered memory for Firefly. Supports SillyTavern character cards (import/export) and floor-level rollback. Data lives in its own plugin directory, never mixed with dsh-yebian.",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0"
+  },
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "icon.png",
+    "assets",
+    "defaults",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    },
+    "compatibility": {
+      "dsh": ">=0.2.1-rc.2 <0.5.0",
+      "node": ">=22.13",
+      "profiles": [
+        "desktop",
+        "web"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.13",
+    "dsh": ">=0.2.1-rc.2 <0.5.0"
+  },
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "simulation",
+    "world-simulation",
+    "interactive-fiction",
+    "roleplay",
+    "visual-novel",
+    "auto-play",
+    "worldline",
+    "firefly",
+    "崩铁",
+    "流萤",
+    "模拟器",
+    "sillytavern",
+    "character-card",
+    "character-card-v2",
+    "tavern",
+    "lorebook",
+    "worldbook",
+    "galgame",
+    "ai-roleplay",
+    "ai-companion",
+    "chinese",
+    "zh-cn",
+    "world-book"
+  ],
+  "author": "Lh1314-China",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lh1314-China/dsh-firefly-simulator-lh.git"
+  },
+  "homepage": "https://github.com/Lh1314-China/dsh-firefly-simulator-lh#readme",
+  "bugs": {
+    "url": "https://github.com/Lh1314-China/dsh-firefly-simulator-lh/issues"
+  }
 }
