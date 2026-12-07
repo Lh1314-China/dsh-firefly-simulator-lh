@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "activeProfileId": "sys_hengxing",
+  "tendencies": [
+    "冷漠",
+    "热血",
+    "谨慎",
+    "疯癫",
+    "守序",
+    "自由"
+  ],
+  "profiles": [
+    {
+      "id": "sys_hengxing",
+      "name": "崩铁体系",
+      "system": "崩铁",
+      "atkScale": 1,
+      "defScale": 200,
+      "skillMult": 1.8,
+      "critMult": 1.5,
+      "moralePenalty": 0.1
+    },
+    {
+      "id": "sys_yuanshen",
+      "name": "原神体系",
+      "system": "原神",
+      "atkScale": 1,
+      "defScale": 240,
+      "skillMult": 1.6,
+      "critMult": 1.5,
+      "moralePenalty": 0.1
+    }
+  ],
+  "templates": []
+}

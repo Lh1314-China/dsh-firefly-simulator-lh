@@ -1,0 +1,11 @@
+# dsh-firefly-simulator bundle patch.
+#
+# 只插入一行插件。配置可以在 profile 的 cordis.patch.yml 里按 id 覆盖：
+#   - id: firefly
+#     config: {}
+#
+# 数据目录：~/.dsh/dsh-firefly-simulator/<profile>/（可用 DSH_FIREFLY_DIR 覆盖，仅供测试）
+- insert:
+    - id: firefly
+      name: 'dsh-firefly-simulator'
+      config: {}
