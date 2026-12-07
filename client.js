@@ -456,6 +456,8 @@ window.__ModuleLoader__.load({
       const [battleBusy, setBattleBusy] = useState(false)
       const [customAct, setCustomAct] = useState('')
       const [battleResult, setBattleResult] = useState('')
+      const [floors, setFloors] = useState([])
+      const [showFloors, setShowFloors] = useState(false)
       // 玩家锚点：世界单独绑定优先，其次全局「我是谁」。
       // 但同一个身份不能既在角色表里又是玩家，否则模型会把她当玩家、不给她台词。
       const worldPid = (w && w.world && w.world.playerPersonaId) || ''
@@ -485,6 +487,23 @@ window.__ModuleLoader__.load({
 
       const stop = useCallback(() => { clearTimeout(timerRef.current); timerRef.current = 0 }, [])
       useEffect(() => () => stop(), [stop])
+
+      const loadFloors = useCallback(async () => {
+        if (!target || !target.worldId || !subPick) return;
+        const r = await jget(API + '/world/floors?worldId=' + encodeURIComponent(target.worldId) + '&subworldId=' + encodeURIComponent(subPick));
+        if (r.ok) setFloors(r.floors || []);
+        else show(r.error, 'error');
+      }, [target, subPick, show]);
+
+      const doRollback = useCallback(async (f) => {
+        const idx = floors.indexOf(f)
+        const later = idx >= 0 ? Math.max(0, floors.length - idx - 1) : 0;
+        if (!window.confirm('回到第 ' + f.floor + ' 楼？\n\n会删掉它之后的 ' + later + ' 轮对话和对应的记忆。\n回滚前会自动存档，误点可以从存档读回来。')) return;
+        const r = await api('POST', '/world/rollback', { worldId: target.worldId, subworldId: subPick, key: f.key });
+        if (!r.ok) { show(r.error, 'error'); return; }
+        show('已回到第 ' + r.keepFloor + ' 楼，清掉 ' + r.removed + ' 行');
+        window.location.reload();
+      }, [floors, target, subPick, show]);
 
       // 舞台要「填满一屏」：插件所在容器不一定给百分比高度，量一下自己的顶边到窗口底部。
       useLayoutEffect(() => {
@@ -750,9 +769,9 @@ window.__ModuleLoader__.load({
           h('div', { style: { fontSize: 13, lineHeight: 1.8, background: 'rgba(12,16,28,0.72)', borderRadius: 12, padding: '7px 12px', maxWidth: '78%', border: '1px solid rgba(150,180,255,0.10)' } },
             t.text,
             t.speaker === '流萤' ? (() => {
-              const names = ['s1.png', 's2.png', 's3.png']
+              const names = ['s01.jpg', 's02.jpg', 's03.jpg']
               const pick = names[String(t.text || '').length % names.length]
-              return h('img', { src: assetUrl('sticker', pick, 'per_firefly'), alt: '', style: { width: 150, maxWidth: '100%', display: 'block', marginTop: 8, borderRadius: 12, border: '1px solid rgba(255,255,255,0.16)' } })
+              return h('img', { src: assetUrl('sticker', pick, 'per_firefly'), alt: '', onError: (e) => { e.target.style.display = 'none' }, style: { width: 150, maxWidth: '100%', display: 'block', marginTop: 8, borderRadius: 12, border: '1px solid rgba(255,255,255,0.16)' } })
             })() : null,
           ),
         ))
@@ -958,6 +977,19 @@ window.__ModuleLoader__.load({
             ),
           ),
         ) : null,
+        h('div', { style: { ...row, gap: 8, padding: '8px 14px', borderTop: '1px solid rgba(150,180,255,0.12)' } },
+          h(Btn, { small: true, onClick: () => { setShowFloors((v) => !v); loadFloors(); } }, showFloors ? '收起楼层' : '楼层 / 回滚'),
+          floors.length ? h('span', { style: { fontSize: 11, color: T.muted } }, '共 ' + floors.length + ' 楼') : null,
+          h('div', { style: { flex: 1 } })),
+        showFloors
+          ? h('div', { style: { maxHeight: 260, overflow: 'auto', padding: '0 14px 8px' } },
+            floors.length === 0
+              ? h('div', { style: { fontSize: 11, color: T.muted, padding: '6px 0' } }, '这个副本还没有楼层。')
+              : floors.slice().reverse().map((f) => h('div', { key: f.key, style: { ...row, gap: 8, padding: '5px 0', borderTop: '1px dashed rgba(150,180,255,0.10)' } },
+                h('span', { style: { fontSize: 11, color: T.muted, minWidth: 46 } }, '第' + f.floor + '楼'),
+                h('span', { style: { fontSize: 11, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.8 } }, f.preview || ''),
+                h(Btn, { small: true, onClick: () => doRollback(f) }, '回到这里'))))
+          : null,
         combatPanel,
       )
     }
@@ -1498,11 +1530,16 @@ window.__ModuleLoader__.load({
       const addSave = async () => {
         const r = await api('POST', '/worlds', { op: 'save_create', id: sel, name: saveName.trim(), note: '' })
         if (!r.ok) { show('存档失败：' + r.error, 'error'); return }
-        setSaveName(''); await refresh(sel); show('已存档（含世界线/副本/流萤状态）')
+        setSaveName(''); await refresh(sel); show('已存档（含对话、记忆、世界线与流萤状态）')
       }
       const loadSave = async (sv) => {
-        if (!window.confirm('读档会恢复世界线、副本状态和流萤状态；对话记录是追加的，不会回滚。继续？')) return
-        const r = await api('POST', '/worlds', { op: 'save_load', id: sel, saveId: sv.id })
+        const fullSnap = !!(sv.hasTurnsSnap || (sv.state && (typeof sv.state.turnsText === 'string' || sv.state.memoryBySub || sv.state.memory)))
+        if (!window.confirm(fullSnap
+          ? '读档会把对话记录、记忆和世界线恢复到存档那一刻。继续？'
+          : '读档只会恢复世界线、副本和流萤状态；这条旧存档没有对话快照，对话不会回滚。继续？')) return
+        const r = fullSnap
+          ? await api('POST', '/world/save/load', { worldId: sel, saveId: sv.id })
+          : await api('POST', '/worlds', { op: 'save_load', id: sel, saveId: sv.id })
         if (!r.ok) { show('读档失败：' + r.error, 'error'); return }
         await refresh(sel)
         show('已回到存档「' + sv.name + '」')
@@ -1737,8 +1774,8 @@ window.__ModuleLoader__.load({
                 )),
                 panel('存档', h('div', null,
                   (detail.saves || []).map((sv) => h('div', { key: sv.id, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '4px 8px', borderRadius: 8, background: 'rgba(10,14,26,0.35)', marginBottom: 4 } },
-                    h('span', { style: { flex: 1, fontSize: 12.5 } }, sv.name, h('span', { style: { fontSize: 10.5, opacity: 0.5, marginLeft: 8 } }, (sv.state ? '含快照 · ' : '旧存档 · ') + String(sv.createdAt || '').slice(0, 16).replace('T', ' '))),
-                    h('button', { style: small, disabled: !sv.state, onClick: () => loadSave(sv) }, '读档'),
+                    h('span', { style: { flex: 1, fontSize: 12.5 } }, sv.name, h('span', { style: { fontSize: 10.5, opacity: 0.5, marginLeft: 8 } }, (sv.state && (sv.state.turnsText || sv.state.memoryBySub) ? '含对话快照 · ' : sv.state ? '旧快照（不含对话）· ' : '旧存档 · ') + String(sv.createdAt || '').slice(0, 16).replace('T', ' '))),
+                    h('button', { style: small, disabled: !(sv.hasTurnsSnap || sv.state), onClick: () => loadSave(sv) }, '读档'),
                     h('button', { style: small, onClick: () => renameSave(sv) }, '改名'),
                     h('button', { style: { ...small, background: confirmSave === sv.id ? 'rgba(255,90,90,0.35)' : 'transparent' }, onClick: () => delSave(sv) }, confirmSave === sv.id ? '确认删除' : '删除'),
                   )),
@@ -2536,7 +2573,7 @@ window.__ModuleLoader__.load({
     const EMPTY_PERSONA = {
       id: '', name: '', age: '', gender: '', pronouns: '', tagline: '',
       personality: '', appearance: '', speechStyle: '', behavior: '', backstory: '', relationship: '',
-      scope: 'both', avatar: '',
+      scope: 'both', avatar: '', notes: '', adult: false,
     };
 
     function PersonasPage({ personas, reload, show }) {
@@ -2575,9 +2612,57 @@ window.__ModuleLoader__.load({
         setDraft((d) => ({ ...d, avatar: r.file.name }));
       };
 
+      const importCard = async (file) => {
+        setErr('');
+        setBusy(true);
+        try {
+          const res = await fetch(API + '/cards/import', {
+            method: 'POST',
+            headers: { 'x-firefly-csrf': CSRF, 'x-firefly-filename': encodeURIComponent(file.name) },
+            body: file,
+          });
+          const r = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+          if (!r.ok) { setErr(r.error || '导入失败'); return; }
+          setDraft({ ...EMPTY_PERSONA, ...r.preview, scope: 'both' });
+          show('读到角色卡：' + (r.card && r.card.name ? r.card.name : '未命名')
+            + (r.card && r.card.is_adult ? '（成人向，保存后默认锁在成人模式里）' : ''));
+        } finally { setBusy(false); }
+      };
+
+      const exportCard = async (p, fmt) => {        try {
+          const res = await fetch(API + '/cards/export?id=' + encodeURIComponent(p.id) + '&format=' + fmt, { headers: { 'x-firefly-csrf': CSRF } });
+          if (!res.ok) { show('导出失败：HTTP ' + res.status, 'error'); return; }
+          const blob = await res.blob();
+          const a = document.createElement('a');
+          const url = URL.createObjectURL(blob);
+          a.href = url;
+          a.download = (p.name || 'card') + (fmt === 'json' ? '.json' : '.png');
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        } catch (e) { show('导出失败：' + (e && e.message ? e.message : e), 'error'); }
+      };
+
+      // 内置人设（流萤）头像可换：上传到数据目录，只改 avatar 字段，正文仍是只读
+      const changeBuiltinAvatar = async (p, file) => {
+        const up = await uploadImage('avatar', file);
+        if (!up.ok) { setErr(up.error); return; }
+        const r = await api('POST', '/persona', { ...p, avatar: up.file.name });
+        if (!r.ok) { setErr(r.error); return; }
+        show('「' + p.name + '」的头像已更换');
+        reload();
+      };
+
       return h('div', null,
         h('div', { style: { ...row, marginBottom: 12 } },
           h(Btn, { primary: true, onClick: startNew }, '＋ 新建人设'),
+          h('label', { style: { ...btn(false), display: 'inline-block' } },
+            '导入角色卡（png/json）',
+            h('input', {
+              type: 'file', accept: '.png,.json,image/png,application/json', style: { display: 'none' },
+              onChange: (e) => { const f = e.target.files && e.target.files[0]; if (f) importCard(f); e.target.value = ''; },
+            })),
           h('div', { style: { flex: 1 } }),
           h('div', { style: { fontSize: 11, color: T.muted } }, '年龄必填且 ≥18；每个角色的图库各存各的')),
         draft ? h('div', { style: { ...card, marginBottom: 14 } },
@@ -2632,7 +2717,16 @@ window.__ModuleLoader__.load({
                       },
                         h('div', { style: { fontSize: 10, color: T.muted, marginBottom: 2 } }, k),
                         h('div', { style: { fontSize: 11, opacity: 0.66, lineHeight: 1.55, maxHeight: 46, overflow: 'hidden' } }, String(v || '—'))))),
-                    h('div', { style: { fontSize: 11, color: T.muted, marginTop: 8 } }, '内置人设只读：去『流萤』页编辑')))
+                    h('div', { style: { ...row, gap: 6, marginTop: 8, flexWrap: 'wrap' } },
+                      h('span', { style: { fontSize: 11, color: T.muted, flex: 1 } }, '内置人设只读：正文去『流萤』页编辑'),
+                      h('label', { style: { padding: '3px 8px', fontSize: 11.5, borderRadius: 8, border: '1px solid ' + T.b1, background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'inline-block' } },
+                        '换头像',
+                        h('input', {
+                          type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', style: { display: 'none' },
+                          onChange: (e) => { const f = e.target.files && e.target.files[0]; if (f) changeBuiltinAvatar(p, f); e.target.value = ''; },
+                        })),
+                      h(Btn, { small: true, onClick: () => exportCard(p, 'png') }, '导出卡 PNG'),
+                      h(Btn, { small: true, onClick: () => exportCard(p, 'json') }, 'JSON'))))
                 : h('div', { key: p.id, style: { ...card, display: 'flex', gap: 10, alignItems: 'flex-start' } },
                   h(Avatar, { persona: p, size: 46 }),
                   h('div', { style: { flex: 1, minWidth: 0 } },
@@ -2640,6 +2734,8 @@ window.__ModuleLoader__.load({
                     h('div', { style: { fontSize: 11, color: T.muted, margin: '2px 0 8px', lineHeight: 1.6, maxHeight: 48, overflow: 'hidden' } }, p.tagline || p.personality || '（没写介绍）'),
                     h('div', { style: { ...row, gap: 6 } },
                       h(Btn, { small: true, onClick: () => startEdit(p) }, '编辑'),
+                      h(Btn, { small: true, onClick: () => exportCard(p, 'png') }, '导出卡 PNG'),
+                      h(Btn, { small: true, onClick: () => exportCard(p, 'json') }, 'JSON'),
                       h(Btn, { small: true, onClick: () => del(p) }, '删除'))))))));
     }
 

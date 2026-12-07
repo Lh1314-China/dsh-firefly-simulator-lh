@@ -1,6 +1,6 @@
 {
   "name": "dsh-firefly-simulator",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "description": "崩铁流萤模拟器（Firefly Simulator）— an isolated world-simulation studio for DSH: worlds, sub-worlds, paced narration, auto-play, worldline drift, and a layered memory for Firefly. Data lives in its own plugin directory, never mixed with dsh-yebian.",
   "dependencies": {

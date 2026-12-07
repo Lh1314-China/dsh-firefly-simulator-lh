@@ -14,6 +14,8 @@ import * as combat from './lib/combat.js';
 import * as memory from './lib/memory.js';
 import * as firefly from './lib/firefly.js';
 import * as search from './lib/search.js';
+import * as cards from './lib/cards.js';
+import * as adult from './lib/adult.js';
 import { runTurn, demoTurn, summarizeMemory, runScript, isBattleDifficulty } from './lib/engine.js';
 import { callChat, testConnection } from './lib/llm.js';
 import {
@@ -273,6 +275,8 @@ export function apply(ctx, config) {
   }
 
   const busy = new Set();
+  // 世界级互斥：世界回合生成中，回滚必须等它说完（砚审 P1-4）
+  const worldBusy = new Set();
 
   const mountRoutes = (server) => {
     const routes = [];
@@ -414,17 +418,23 @@ export function apply(ctx, config) {
           case 'save_update': return send(res, { ok: true, item: worlds.updateSave(body.id, body.saveId, body.patch || {}) });
           case 'save_create': {
             const d = worlds.getWorld(body.id);
-            const subworldId = String(body.subworldId || '');
+            const subIds = (d.subworlds || []).map((s) => s.id);
+            const memoryBySub = {};
+            for (const sid of subIds) {
+              try { memoryBySub[sid] = memory.snapshotMemory(body.id, sid); } catch { /* 单个副本快照失败不阻塞 */ }
+            }
             const snap = {
               at: new Date().toISOString(),
               playerPersonaId: d.world.playerPersonaId || '',
               worldline: worlds.getWorldline(body.id),
               subworlds: (d.subworlds || []).map((s) => ({ id: s.id, status: s.status, goal: s.goal })),
               firefly: firefly.getState(),
-              turns: worlds.listTurns(body.id, subworldId, 200),
+              turnsText: worlds.snapshotTurns(body.id),
+              worldlineHist: worlds.snapshotWorldlineHistory(body.id),
+              memoryBySub,
             };
             const item = worlds.addSave(body.id, {
-              name: body.name, note: body.note, subworldId, state: snap,
+              name: body.name, note: body.note, subworldId: '', state: snap,
             });
             return send(res, { ok: true, item });
           }
@@ -459,7 +469,16 @@ export function apply(ctx, config) {
       try {
         const url = new URL(req.url, 'http://127.0.0.1');
         const id = String(url.searchParams.get('id') || '');
-        return send(res, { ok: true, ...worlds.getWorld(id) });
+        const d = worlds.getWorld(id);
+        // 详情页不随 /world 下发完整快照（大）；只给「是否含对话快照」标记，读档时服务端再取
+        const savesView = (d.saves || []).map((s) => {
+          const st = s.state || {};
+          const hasTurnsSnap = !!(st.turnsText || st.memoryBySub || (st.memory && typeof st.memory === 'object'));
+          const view = { ...s, hasTurnsSnap };
+          delete view.state;
+          return view;
+        });
+        return send(res, { ok: true, ...d, saves: savesView });
       } catch (e) { return deny(res, safeMsg(e), 404); }
     });
 
@@ -533,6 +552,8 @@ export function apply(ctx, config) {
         }
         let out;
         let demo = false;
+        if (worldBusy.has(worldId)) return deny(res, '这个世界还有一轮在生成，等它说完。', 409);
+        worldBusy.add(worldId);
         try {
           if (!cfg.apiKey) throw Object.assign(new Error('还没有接入 API'), { noKey: true });
           out = await runTurn({
@@ -547,14 +568,21 @@ export function apply(ctx, config) {
           else throw e;
         }
         // 演示轮不落库：固定台词不能污染真实的世界记录。
+        let turnId = '';
         if (!demo) {
+          turnId = 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          // 一轮只算一次楼层，所有 append 复用（避免每行全量读 turns 的 O(n²) I/O）
+          const lastFloors = worlds.listFloors(worldId, subworldId);
+          const nextFloor = lastFloors.length
+            ? (Number(lastFloors[lastFloors.length - 1].floor) || lastFloors.length) + 1
+            : 1;
           if (playerText) {
-            worlds.appendTurn(worldId, { subworldId, role: 'player', speaker: '开拓者', kind: 'line', text: playerText });
+            worlds.appendTurn(worldId, { subworldId, turnId, floor: nextFloor, role: 'player', speaker: '开拓者', kind: 'line', text: playerText });
           }
           for (const b of out.beats) {
-            worlds.appendTurn(worldId, { subworldId, role: 'npc', kind: b.kind, speaker: b.speaker, text: b.text });
+            worlds.appendTurn(worldId, { subworldId, turnId, floor: nextFloor, role: 'npc', kind: b.kind, speaker: b.speaker, text: b.text });
           }
-          memory.recordTurn(d.world, subworldId, out.beats, personas);
+          memory.recordTurn(d.world, subworldId, out.beats, personas, turnId);
         }
         let worldline = null;
         let worldlineTriggered = false;
@@ -562,14 +590,206 @@ export function apply(ctx, config) {
           const prev = worlds.getWorldline(worldId);
           const dev = Number.isFinite(out.deviation) ? out.deviation : prev.deviation;
           worldline = worlds.setWorldline(worldId, { deviation: dev, pending: prev.pending || dev >= 0.9, lastEvent: out.event || prev.lastEvent });
+          worlds.appendWorldlineHistory(worldId, { turnId, subworldId, deviation: dev, pending: worldline.pending, splits: worldline.splits, lastEvent: worldline.lastEvent, requirements: worldline.requirements });
           worldlineTriggered = !prev.pending && dev >= 0.9;
         }
+        worldBusy.delete(worldId);
         return send(res, {
-          ok: true, demo, beats: out.beats, options: out.options || [], event: out.event || '',
+          ok: true, demo, turnId, beats: out.beats, options: out.options || [], event: out.event || '',
           encounter: out.encounter || null,
           worldline, worldlineTriggered, searchError, searched: !!material,
         });
-      } catch (e) { return deny(res, safeMsg(e), e.status || 502); }
+      } catch (e) { worldBusy.delete(worldId); return deny(res, safeMsg(e), e.status || 502); }
+    });
+
+    // ── 楼层与回滚（floor 级）──
+    reg('/__firefly/world/floors', async (req, res) => {
+      if (!guard(req, res)) return undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') return deny(res, 'method not allowed', 405);
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        const worldId = String(url.searchParams.get('worldId') || '');
+        if (!worldId || !store.validId(worldId)) return deny(res, '缺 worldId', 400);
+        const subworldId = String(url.searchParams.get('subworldId') || '');
+        return send(res, { ok: true, floors: worlds.listFloors(worldId, subworldId) });
+      } catch (e) { return deny(res, safeMsg(e), e.status || 400); }
+    });
+
+    reg('/__firefly/world/rollback', async (req, res) => {
+      if (!guard(req, res)) return undefined;
+      if (req.method !== 'POST') return deny(res, 'method not allowed', 405);
+      try {
+        const body = JSON.parse((await readBody(req)) || '{}');
+        const worldId = String(body.worldId || '');
+        if (!worldId || !store.validId(worldId)) return deny(res, '缺 worldId', 400);
+        const subworldId = String(body.subworldId || '');
+        if (!subworldId || !store.validId(subworldId)) return deny(res, '回滚必须指定副本（subworldId）', 400);
+        const key = String(body.key || '').slice(0, 80);
+        if (!key) return deny(res, '缺目标楼层', 400);
+        if (!worlds.getWorld(worldId)) return deny(res, '世界不存在', 404);
+        if (worldBusy.has(worldId)) return deny(res, '这个世界还有一轮在生成，等它说完再回滚。', 409);
+        worldBusy.add(worldId);
+        try {
+          // 回滚前存真实快照（turns + 三处记忆 + 世界线），存档可读档恢复
+          const snap = {
+            turns: worlds.snapshotTurns(worldId),
+            memory: memory.snapshotMemory(worldId, subworldId),
+            worldlineHist: worlds.snapshotWorldlineHistory(worldId),
+            worldline: worlds.getWorldline(worldId),
+          };
+          try {
+            worlds.addSave(worldId, {
+              name: '回滚前自动存档 ' + new Date().toISOString().slice(0, 19).replace('T', ' '),
+              note: '回滚前快照，可在「存档」里读回',
+              subworldId,
+              state: snap,
+            });
+          } catch (e) {
+            // fail-closed：存档失败就不回滚，避免「不可恢复」的静默删除
+            return deny(res, '回滚前存档失败（' + safeMsg(e) + '），已取消回滚，避免不可恢复。', 500);
+          }
+          // 事务：失败把已改的文件恢复回去，避免半截删除
+          let turns, floors, keepTurnIds, mem, wl;
+          try {
+            turns = worlds.rollbackTurns(worldId, subworldId, key);
+            floors = worlds.listFloors(worldId, subworldId);
+            keepTurnIds = floors
+              .filter((f) => Number(f.floor) <= Number(turns.keepFloor))
+              .map((f) => f.turnId)
+              .filter(Boolean);
+            mem = memory.rollbackMemory(worldId, subworldId, keepTurnIds, turns.keepAt);
+            wl = worlds.rollbackWorldline(worldId, subworldId, key);
+          } catch (e) {
+            // 恢复快照（best-effort），再报错
+            try {
+              worlds.restoreTurns(worldId, snap.turns);
+              memory.restoreMemory(worldId, subworldId, snap.memory);
+              worlds.restoreWorldlineHistory(worldId, snap.worldlineHist);
+              if (snap.worldline) worlds.setWorldline(worldId, snap.worldline);
+            } catch { /* 恢复失败交给用户从存档捞 */ }
+            throw e;
+          }
+          return send(res, { ok: true, removed: turns.removed, keepFloor: turns.keepFloor, memory: mem, worldline: wl, floors });
+        } finally {
+          worldBusy.delete(worldId);
+        }
+      } catch (e) { return deny(res, safeMsg(e), e.status || 400); }
+    });
+
+    // 读档：把存档快照恢复到 turns / 记忆（按副本）/ 世界线
+    reg('/__firefly/world/save/load', async (req, res) => {
+      if (!guard(req, res)) return undefined;
+      if (req.method !== 'POST') return deny(res, 'method not allowed', 405);
+      try {
+        const body = JSON.parse((await readBody(req)) || '{}');
+        const worldId = String(body.worldId || '');
+        if (!worldId || !store.validId(worldId)) return deny(res, '缺 worldId', 400);
+        const saveId = String(body.saveId || '');
+        const save = worlds.listSaves(worldId).find((x) => x && x.id === saveId);
+        if (!save) return deny(res, '存档不存在', 404);
+        const st = save.state;
+        if (!st || typeof st !== 'object') return deny(res, '这条存档没有快照（旧存档），无法读档恢复', 400);
+        const hasNewSnap = typeof st.turnsText === 'string' || (st.memoryBySub && typeof st.memoryBySub === 'object') || (st.memory && typeof st.memory === 'object');
+        if (!hasNewSnap) return deny(res, '这条是旧快照（不含对话），请用旧的读档方式', 400);
+        if (worldBusy.has(worldId)) return deny(res, '这个世界还有一轮在生成，等它说完再读档。', 409);
+        worldBusy.add(worldId);
+        // 读档事务：失败把读档前的内容恢复回去
+        const backup = {
+          turns: worlds.snapshotTurns(worldId),
+          worldlineHist: worlds.snapshotWorldlineHistory(worldId),
+          worldline: worlds.getWorldline(worldId),
+          memoryBySub: {},
+        };
+        try {
+          if (typeof st.turnsText === 'string' && !worlds.restoreTurns(worldId, st.turnsText)) {
+            throw new Error('恢复对话记录失败');
+          }
+          if (st.memoryBySub && typeof st.memoryBySub === 'object') {
+            for (const sid of Object.keys(st.memoryBySub)) {
+              if (!store.validId(sid)) continue;
+              backup.memoryBySub[sid] = memory.snapshotMemory(worldId, sid);
+              memory.restoreMemory(worldId, sid, st.memoryBySub[sid]);
+            }
+          } else if (save.subworldId && st.memory) {
+            backup.memoryBySub[save.subworldId] = memory.snapshotMemory(worldId, save.subworldId);
+            memory.restoreMemory(worldId, save.subworldId, st.memory);
+          }
+          if (typeof st.worldlineHist === 'string') worlds.restoreWorldlineHistory(worldId, st.worldlineHist);
+          if (st.worldline) worlds.setWorldline(worldId, st.worldline);
+          return send(res, { ok: true, floors: worlds.listFloors(worldId, '') });
+        } catch (e) {
+          try {
+            worlds.restoreTurns(worldId, backup.turns);
+            for (const sid of Object.keys(backup.memoryBySub)) memory.restoreMemory(worldId, sid, backup.memoryBySub[sid]);
+            worlds.restoreWorldlineHistory(worldId, backup.worldlineHist);
+            if (backup.worldline) worlds.setWorldline(worldId, backup.worldline);
+          } catch { /* 恢复失败交给用户从存档重试 */ }
+          throw e;
+        } finally {
+          worldBusy.delete(worldId);
+        }
+      } catch (e) { return deny(res, safeMsg(e), e.status || 400); }
+    });
+
+    // ── 角色卡导入 / 导出（SillyTavern V1/V2/V3）──
+    reg('/__firefly/cards/import', async (req, res) => {
+      if (!guard(req, res)) return undefined;
+      if (req.method !== 'POST') return deny(res, 'method not allowed', 405);
+      try {
+        const buf = await readBinary(req, 16 * 1024 * 1024);
+        const { card, source } = cards.readCard(buf);
+        return send(res, {
+          ok: true,
+          source,
+          preview: cards.cardToPersona(card),
+          card: {
+            name: card.name,
+            tags: card.tags,
+            creator: card.creator,
+            is_adult: card.is_adult,
+            has_book: !!card.character_book,
+            spec: card.spec + '@' + card.spec_version,
+          },
+        });
+      } catch (e) { return deny(res, safeMsg(e), e.status || 400); }
+    });
+
+    reg('/__firefly/cards/export', async (req, res) => {
+      if (!guard(req, res)) return undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') return deny(res, 'method not allowed', 405);
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        const id = String(url.searchParams.get('id') || '');
+        if (!id || !store.validId(id)) return deny(res, '缺人设 id', 400);
+        const p = store.getPersona(id);
+        if (!p) return deny(res, '人设不存在', 404);
+        const card = cards.personaToCard(p);
+        if (url.searchParams.get('format') === 'json') {
+          const text = JSON.stringify(card, null, 2);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(p.name || id) + '.json"');
+          return res.end(text);
+        }
+        // PNG：优先用人设头像做底图；只有真 PNG 才能当底图（SillyTavern 卡必须是 PNG），jpg 等回退内置图
+        let png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+        try {
+          const av = String(p.avatar || '');
+          // 读取时复验白名单，防止旧数据/手改文件做路径穿越
+          if (/^[A-Za-z0-9._-]{1,160}$/.test(av) && !av.includes('..')) {
+            const ap = join(store.AVATAR_DIR, av);
+            if (existsSync(ap)) {
+              const raw = readFileSync(ap);
+              if (raw.length > 8 && raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) png = raw;
+            }
+          }
+        } catch { /* 用内置 */ }
+        const out = cards.writeCardToPng(png, card);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(p.name || id) + '.png"');
+        return res.end(out);
+      } catch (e) { return deny(res, safeMsg(e), e.status || 400); }
     });
 
     // ── 世界线：偏离 90% 后的两条路（新世界线 / 按角色意愿延续） ──
@@ -1123,14 +1343,15 @@ export function apply(ctx, config) {
         const player = playerPid ? store.getPersona(playerPid) : null;
 
         busy.add(sid);
+        const chatUnlocked = store.getConfig().adultUnlock === true;
         const history = buildChatHistory(store.readEvents(sid), cfg.contextMessages);
         history.push({ role: 'user', content: text });
         const sys = buildSystem(
-          persona,
+          adult.sanitizePersonaForPrompt(persona, chatUnlocked),
           store.memoryForPrompt(sid, pid, 40),
           store.stickerLabels(pid),
           store.getConfig().templates,
-          player,
+          adult.sanitizePersonaForPrompt(player, chatUnlocked),
         );
         const reply = await callChat([{ role: 'system', content: sys }, ...history], cfg);
         const added = store.appendEvents(sid, [
@@ -1176,8 +1397,16 @@ export function apply(ctx, config) {
           ? [...events, { kind: 'note', role: 'narrator', text: '（提示：' + instruction + '）' }]
           : events;
         const memByPersona = {};
+        const sceneUnlocked = store.getConfig().adultUnlock === true;
         for (const p of cast) memByPersona[p.id] = store.memoryForPrompt(sid, p.id, 20);
-        const sys = buildScenePrompt(cast, sess.meta.scene, promptEvents, memByPersona, store.getConfig().templates, instruction);
+        const sys = buildScenePrompt(
+          adult.sanitizePersonas(cast, sceneUnlocked),
+          sess.meta.scene,
+          promptEvents,
+          memByPersona,
+          store.getConfig().templates,
+          instruction,
+        );
         const raw = await callChat(
           [{ role: 'system', content: sys }, { role: 'user', content: '继续。只输出 JSON 数组。' }],
           cfg,

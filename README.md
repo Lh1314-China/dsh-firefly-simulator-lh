@@ -10,7 +10,7 @@
 - 独立路由前缀：`/__firefly/*`
 - 可以和夜笺装在同一份 DSH 里，数据互不相通。
 
-## 当前状态：0.9.0（P0–P6：骨架 / 世界 / 演绎 / 自动档 / 记忆 / 世界线 / 流萤面板）
+## 当前状态：0.10.0（P0–P6：骨架 / 世界 / 演绎 / 自动档 / 记忆 / 世界线 / 流萤面板）
 
 已做：
 
@@ -35,11 +35,17 @@
 - **联网取材（P3.5，默认关）**：SearXNG / Tavily / Bing RSS 三路可选；自动档每 N 分钟（默认 3）取一次素材，作为灵感注入提示词，不写进记忆；关着时完全不联网。
 - 世界数据落在 `<DSH_HOME>/dsh-firefly-simulator/<profile>/worlds/<id>/`。
 
+## 角色卡与楼层回滚（0.10.0）
+
+- **导入 SillyTavern 角色卡**：人设页「导入角色卡（png/json）」——支持 V1/V2/V3 JSON 卡与 PNG 卡（`chara`/`ccv3` chunk）；自动映射名字、描述、性格、场景、开场白、示例对话与成人标记（**0.10.0 暂不保留世界书**：卡里的 `character_book` 会被忽略，等待下个版本接入），导入后先预览再保存。
+- **导出角色卡**：人设页每个角色都有「导出卡 PNG / JSON」，导出的卡带 V2+V3 双 chunk，可直接给 SillyTavern 用。
+- **楼层回滚**：演绎页「楼层 / 回滚」列出每一楼，点「回到这里」会删除该楼之后的回合、三处记忆（世界/角色/流萤归档）和世界线状态；回滚前自动存档，误点可恢复。
+
 ## 默认素材（可删改）
 
 装完就有人设、表情、背景和世界，全部可以删改；删掉的默认内容不会被下次启动复活。
 
-- **3 个默认人设**：流萤、星儿、落月（各自带头像，`defaults/personas/`）。
+- **3 个默认人设**：流萤、星儿、落月（各自带头像，`defaults/personas/`）。内置流萤的头像可以在「人设」页单独更换（正文仍只读，去「流萤」页改）。
 - **默认世界**：汐岸·梦想之地——世界观与 1 个副本（`defaults/worlds/`），地图节点可自行添加，可直接编辑或删除。
 - **表情包**：流萤 17 张、星儿 6 张、落月 16 张；文件名统一为 `sNN.jpg`，不含时间戳或聊天软件导出命名，`index.json` 里的时间戳已清零。
 - **背景与视频**：`wallpaper.jpg`（默认背景）、`bg-01.mp4`、`bg-02.mp4`、`loop-01/02/03.mp4`。
@@ -59,10 +65,11 @@
 ```bash
 node tests/smoke.mjs && node tests/engine.test.mjs && node tests/memory.test.mjs && \
 node tests/search.test.mjs && node tests/worlds.test.mjs && node tests/combat.test.mjs && \
-node tests/firefly.test.mjs && node tests/routes.mjs
+node tests/firefly.test.mjs && node tests/routes.mjs && node tests/cards.test.mjs && \
+node tests/rollback.test.mjs
 ```
 
-当前 8 个测试文件全部通过（smoke 27 / engine 15 / memory 7 / search 6 / worlds 21 / combat 23 / firefly 3 / routes 71）。真模型链路另有用本机 key 的验收脚本，不随包发布。
+当前 10 个测试文件全部通过（smoke 27 / engine 15 / memory 7 / search 6 / worlds 21 / combat 23 / firefly 3 / routes 71 / cards 10 / rollback 8，共 191 项）。真模型链路另有用本机 key 的验收脚本，不随包发布。
 
 ## 局限与原理（发布声明）
 
@@ -86,7 +93,7 @@ node tests/firefly.test.mjs && node tests/routes.mjs
 
 ## 安装
 
-**一键包（Windows）**：下载 Release 里的 `dsh-firefly-simulator-0.9.0-oneclick.zip`，解压后双击 `install.cmd`（或运行 `install.ps1`），装完**完全退出 DSH 再打开**。安装器会自动找 dsh CLI，并强制校验 tgz 的 SHA256，校验不过会拒绝安装。
+**一键包（Windows）**：下载 Release 里的 `dsh-firefly-simulator-0.10.0-oneclick.zip`，解压后双击 `install.cmd`（或运行 `install.ps1`），装完**完全退出 DSH 再打开**。安装器会自动找 dsh CLI，并强制校验 tgz 的 SHA256，校验不过会拒绝安装。
 
 **命令行**：
 

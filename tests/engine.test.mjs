@@ -25,6 +25,19 @@ ok('提示词包含世界/副本/目的/地图/角色', () => {
   assert.match(text, /往前走/)
 })
 
+ok('生产形状人设（personality/appearance）也进提示词（砚审 P0）', () => {
+  const storePersonas = [
+    { id: 'p1', name: '流萤', personality: '沉默寡言的少女', appearance: '银白色长发', speechStyle: '说话很短', behavior: '低头看火', backstory: '来自格拉默' },
+    { id: 'p2', name: '开拓者', personality: '冷静的列车组一员', tagline: '追着星轨走' },
+  ]
+  const m = buildTurnPrompt({ world, subworld: sub, personas: storePersonas, playerPersonaId: 'p2', playerText: '走', history: [] })
+  const text = m.map((x) => x.content).join('\n')
+  assert.match(text, /沉默寡言/)
+  assert.match(text, /银白色长发/)
+  assert.match(text, /冷静的列车组一员/)
+  assert.doesNotMatch(text, /（未填写性格）/)
+})
+
 ok('提示词带最近历史', () => {
   const m = buildTurnPrompt({ world, subworld: sub, personas, history: [{ kind: 'line', speaker: '流萤', text: '雪停了' }] })
   assert.match(m.map((x) => x.content).join('\n'), /雪停了/)
