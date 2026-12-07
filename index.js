@@ -473,7 +473,8 @@ export function apply(ctx, config) {
         // 详情页不随 /world 下发完整快照（大）；只给「是否含对话快照」标记，读档时服务端再取
         const savesView = (d.saves || []).map((s) => {
           const st = s.state || {};
-          const hasTurnsSnap = !!(st.turnsText || st.memoryBySub || (st.memory && typeof st.memory === 'object'));
+          // 只认「对话快照」；memory 对象不能当作可读档对话的标志
+          const hasTurnsSnap = !!(typeof st.turnsText === 'string' || typeof st.turns === 'string' || st.memoryBySub);
           const view = { ...s, hasTurnsSnap };
           delete view.state;
           return view;
@@ -630,6 +631,9 @@ export function apply(ctx, config) {
         if (worldBusy.has(worldId)) return deny(res, '这个世界还有一轮在生成，等它说完再回滚。', 409);
         worldBusy.add(worldId);
         try {
+          // 先校验目标楼层存在，避免白存一份自动存档
+          const preFloors = worlds.listFloors(worldId, subworldId);
+          if (!preFloors.some((f) => f.key === key)) return deny(res, '找不到这个楼层：' + key, 400);
           // 回滚前存真实快照（turns + 三处记忆 + 世界线），存档可读档恢复
           const snap = {
             turns: worlds.snapshotTurns(worldId),
@@ -669,7 +673,7 @@ export function apply(ctx, config) {
             } catch { /* 恢复失败交给用户从存档捞 */ }
             throw e;
           }
-          return send(res, { ok: true, removed: turns.removed, keepFloor: turns.keepFloor, memory: mem, worldline: wl, floors });
+          return send(res, { ok: true, removed: turns.removed, keepFloor: turns.keepFloor || floors.length, memory: mem, worldline: wl, floors });
         } finally {
           worldBusy.delete(worldId);
         }
@@ -689,7 +693,8 @@ export function apply(ctx, config) {
         if (!save) return deny(res, '存档不存在', 404);
         const st = save.state;
         if (!st || typeof st !== 'object') return deny(res, '这条存档没有快照（旧存档），无法读档恢复', 400);
-        const hasNewSnap = typeof st.turnsText === 'string' || (st.memoryBySub && typeof st.memoryBySub === 'object') || (st.memory && typeof st.memory === 'object');
+        const turnsText = typeof st.turnsText === 'string' ? st.turnsText : (typeof st.turns === 'string' ? st.turns : '');
+        const hasNewSnap = !!turnsText || (st.memoryBySub && typeof st.memoryBySub === 'object') || (st.memory && typeof st.memory === 'object');
         if (!hasNewSnap) return deny(res, '这条是旧快照（不含对话），请用旧的读档方式', 400);
         if (worldBusy.has(worldId)) return deny(res, '这个世界还有一轮在生成，等它说完再读档。', 409);
         worldBusy.add(worldId);
@@ -701,7 +706,7 @@ export function apply(ctx, config) {
           memoryBySub: {},
         };
         try {
-          if (typeof st.turnsText === 'string' && !worlds.restoreTurns(worldId, st.turnsText)) {
+          if (turnsText && !worlds.restoreTurns(worldId, turnsText)) {
             throw new Error('恢复对话记录失败');
           }
           if (st.memoryBySub && typeof st.memoryBySub === 'object') {
@@ -716,6 +721,12 @@ export function apply(ctx, config) {
           }
           if (typeof st.worldlineHist === 'string') worlds.restoreWorldlineHistory(worldId, st.worldlineHist);
           if (st.worldline) worlds.setWorldline(worldId, st.worldline);
+          // 完整存档还要恢复：玩家身份、副本状态、流萤自身状态（0.9.0 就有的能力）
+          if (st.playerPersonaId !== undefined) worlds.updateWorld(worldId, { playerPersonaId: st.playerPersonaId });
+          for (const s of st.subworlds || []) {
+            try { worlds.updateSubworld(worldId, s.id, { status: s.status }); } catch { /* 副本可能已删 */ }
+          }
+          if (st.firefly) firefly.saveState(st.firefly);
           return send(res, { ok: true, floors: worlds.listFloors(worldId, '') });
         } catch (e) {
           try {

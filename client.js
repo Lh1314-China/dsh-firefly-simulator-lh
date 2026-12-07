@@ -2622,7 +2622,7 @@ window.__ModuleLoader__.load({
             body: file,
           });
           const r = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
-          if (!r.ok) { setErr(r.error || '导入失败'); return; }
+          if (!r.ok) { const msg = r.error || '导入失败'; setErr(msg); show('导入角色卡失败：' + msg, 'error'); return; }
           setDraft({ ...EMPTY_PERSONA, ...r.preview, scope: 'both' });
           show('读到角色卡：' + (r.card && r.card.name ? r.card.name : '未命名')
             + (r.card && r.card.is_adult ? '（成人向，保存后默认锁在成人模式里）' : ''));
